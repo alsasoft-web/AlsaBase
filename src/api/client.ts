@@ -414,6 +414,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
       const isAuthRoute =
         url.startsWith("/auth/superusers/login") ||
         url.startsWith("/auth/superusers/setup") ||
+        url.startsWith("/auth/superusers/register") ||
         url.startsWith("/auth/superusers/has-initial") ||
         url.startsWith("/auth/users/login");
 

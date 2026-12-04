@@ -157,6 +157,48 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 
 export const authRouter = Router();
 
+function createSuperuserRecord(
+  email: string,
+  password: string,
+  customId?: string,
+): { error?: { status: number; message: string }; record?: { id: string; email: string; now: string } } {
+  if (!email || !password) {
+    return { error: { status: 400, message: "Email and password required" } };
+  }
+  if (password.length < 8) {
+    return {
+      error: {
+        status: 400,
+        message: "Password must be at least 8 characters long.",
+      },
+    };
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const existing = db
+    .prepare("SELECT id FROM _superusers WHERE email = ?")
+    .get(cleanEmail);
+  if (existing) {
+    return {
+      error: {
+        status: 409,
+        message: "A superuser with this email already exists.",
+      },
+    };
+  }
+
+  const id = customId || crypto.randomUUID();
+  const now = new Date().toISOString();
+  const password_hash = hashPassword(password);
+
+  db.prepare(`
+    INSERT INTO _superusers (id, email, password_hash, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(id, cleanEmail, password_hash, now, now);
+
+  return { record: { id, email: cleanEmail, now } };
+}
+
 // Check if initial superuser setup is required
 authRouter.get('/superusers/has-initial', (_req: Request, res: Response) => {
   const countRow = db.prepare('SELECT COUNT(*) as count FROM _superusers').get() as { count: number };
@@ -166,31 +208,20 @@ authRouter.get('/superusers/has-initial', (_req: Request, res: Response) => {
 // Setup first superuser (Only allowed when no superusers exist)
 authRouter.post('/superusers/setup', (req: Request, res: Response) => {
   const { email, password } = req.body;
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password required' });
-  }
-
   const countRow = db.prepare('SELECT COUNT(*) as count FROM _superusers').get() as { count: number };
   if (countRow.count > 0) {
     return res.status(400).json({ error: 'Initial superuser has already been created.' });
   }
 
-  if (password.length < 8) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+  const result = createSuperuserRecord(email, password);
+  if (result.error) {
+    return res.status(result.error.status).json({ error: result.error.message });
   }
 
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const password_hash = hashPassword(password);
-
-  db.prepare(`
-    INSERT INTO _superusers (id, email, password_hash, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(id, email.trim().toLowerCase(), password_hash, now, now);
-
+  const { id, email: cleanEmail } = result.record!;
   const payload: AuthPayload = {
     id,
-    email: email.trim().toLowerCase(),
+    email: cleanEmail,
     isSuperuser: true,
     role: 'admin'
   };
@@ -200,6 +231,41 @@ authRouter.post('/superusers/setup', (req: Request, res: Response) => {
     token,
     user: payload
   });
+});
+
+// Register a superuser account (Initial setup if none exist, otherwise requires an authenticated superuser)
+authRouter.post('/superusers/register', (req: Request, res: Response) => {
+  const handleRegister = () => {
+    const { email, password } = req.body;
+    const result = createSuperuserRecord(email, password);
+    if (result.error) {
+      return res.status(result.error.status).json({ error: result.error.message });
+    }
+
+    const { id, email: cleanEmail, now } = result.record!;
+    const payload: AuthPayload = {
+      id,
+      email: cleanEmail,
+      isSuperuser: true,
+      role: 'admin'
+    };
+
+    const token = generateToken(payload);
+    return res.status(201).json({
+      token,
+      user: {
+        ...payload,
+        created_at: now,
+        updated_at: now,
+      }
+    });
+  };
+
+  const countRow = db.prepare('SELECT COUNT(*) as count FROM _superusers').get() as { count: number };
+  if (countRow.count > 0) {
+    return requireSuperuser(req, res, handleRegister);
+  }
+  return handleRegister();
 });
 
 // Superuser login
@@ -285,34 +351,12 @@ authRouter.post(
   requireSuperuser,
   (req: Request, res: Response) => {
     const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: "Email and password required" });
-    }
-    if (password.length < 8) {
-      return res
-        .status(400)
-        .json({ error: "Password must be at least 8 characters long." });
+    const result = createSuperuserRecord(email, password, req.body.id);
+    if (result.error) {
+      return res.status(result.error.status).json({ error: result.error.message });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const existing = db
-      .prepare("SELECT id FROM _superusers WHERE email = ?")
-      .get(cleanEmail);
-    if (existing) {
-      return res
-        .status(409)
-        .json({ error: "A superuser with this email already exists." });
-    }
-
-    const id = req.body.id || crypto.randomUUID();
-    const now = new Date().toISOString();
-    const password_hash = hashPassword(password);
-
-    db.prepare(`
-      INSERT INTO _superusers (id, email, password_hash, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(id, cleanEmail, password_hash, now, now);
-
+    const { id, email: cleanEmail, now } = result.record!;
     return res.status(201).json({
       id,
       email: cleanEmail,
@@ -405,11 +449,107 @@ authRouter.delete(
   }
 );
 
-// User registration via /api/auth/users/register is disabled for normal user auth
-authRouter.post("/users/register", (_req: Request, res: Response) => {
-  return res.status(403).json({
-    error: "Registration via /api/auth/users/register is disabled for normal user auth. Use /api/collections/:collection/records instead.",
-    code: 403,
+// User registration (strictly for regular users, never superusers)
+authRouter.post("/users/register", (req: Request, res: Response) => {
+  const { username, email, password, isSuperuser, role } = req.body;
+  if (
+    isSuperuser === true ||
+    (typeof role === "string" && ["admin", "superuser"].includes(role.trim().toLowerCase()))
+  ) {
+    return res.status(403).json({
+      error: "Superuser registration is not allowed on /api/auth/users/register. Use /api/auth/superusers/register instead.",
+    });
+  }
+
+  if (!username || !email || !password) {
+    return res
+      .status(400)
+      .json({ error: "Username, email and password required" });
+  }
+
+  if (password.length < 6) {
+    return res
+      .status(400)
+      .json({ error: "Password must be at least 6 characters" });
+  }
+
+  const cleanEmail = String(email).trim().toLowerCase();
+  const existingSuperuser = db
+    .prepare("SELECT id FROM _superusers WHERE LOWER(email) = ?")
+    .get(cleanEmail);
+  if (existingSuperuser) {
+    return res.status(403).json({
+      error: "This email belongs to a superuser account. Use /api/auth/superusers/register or /api/auth/superusers/login instead.",
+    });
+  }
+
+  const existing = db
+    .prepare("SELECT id FROM _users WHERE email = ? OR username = ?")
+    .get(email, username);
+  if (existing) {
+    return res
+      .status(409)
+      .json({ error: "User with this email or username already exists" });
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const password_hash = hashPassword(password);
+
+  db.prepare(
+    `
+    INSERT INTO _users (id, username, email, password_hash, role, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'user', ?, ?)
+  `,
+  ).run(id, username, email, password_hash, now, now);
+
+  try {
+    const colExists = db.prepare("SELECT id FROM _collections WHERE name = 'users'").get();
+    if (colExists) {
+      db.prepare(`
+        INSERT OR REPLACE INTO "users" (id, email, password, name, avatar, verified, emailVisibility, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
+      `).run(id, email, password_hash, req.body.name || username, req.body.avatar || '', now, now);
+    }
+  } catch {}
+
+  // Trigger verification email in background if email is enabled
+  try {
+    const settings = getAllSettings();
+    if (settings.email.enabled) {
+      const verifyToken = crypto.randomBytes(32).toString("hex");
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      db.prepare(`
+        INSERT INTO _auth_tokens (id, user_id, email, type, token, expires_at, created_at)
+        VALUES (?, ?, ?, 'email_verification', ?, ?, ?)
+      `).run(crypto.randomUUID(), id, email, verifyToken, expiresAt, now);
+
+      const origin = req.get("origin") || req.get("host") || "http://localhost:8090";
+      const actionUrl = `${origin.startsWith("http") ? origin : `http://${origin}`}/_/#/verify-email?token=${verifyToken}`;
+      const { subject, body: emailBody } = renderEmailTemplate(settings.email.templates.verification, {
+        ACTION_URL: actionUrl,
+        TOKEN: verifyToken,
+        USER_EMAIL: email,
+      });
+
+      sendEmail({ to: email, subject, html: emailBody }).catch((e: any) => {
+        console.warn("[Auth] Failed to send welcome/verification email:", e.message);
+      });
+    }
+  } catch {}
+
+  const payload: AuthPayload = {
+    id,
+    email,
+    username,
+    isSuperuser: false,
+    role: "user",
+  };
+
+  const token = generateToken(payload);
+  return res.status(201).json({
+    token,
+    user: { id, username, email, role: "user", created_at: now },
   });
 });
 
@@ -476,7 +616,7 @@ authRouter.get("/users/me", requireAuth, (req: Request, res: Response) => {
 // --- EMAIL AUTHENTICATION ENDPOINTS ---
 
 // 1. Password Reset Request
-authRouter.post(["/request-password-reset", "/users/request-password-reset"], async (req: Request, res: Response) => {
+authRouter.post(["/request-password-reset", "/users/request-password-reset", "/superusers/request-password-reset"], async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
     if (!email) {
@@ -484,8 +624,14 @@ authRouter.post(["/request-password-reset", "/users/request-password-reset"], as
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const user = db.prepare("SELECT id, email, username FROM _users WHERE email = ?").get(cleanEmail) as any;
-    const superuser = !user ? (db.prepare("SELECT id, email FROM _superusers WHERE email = ?").get(cleanEmail) as any) : null;
+    const isSuperuserRoute = req.path.startsWith("/superusers/");
+    const isUserRoute = req.path.startsWith("/users/");
+    const user = !isSuperuserRoute
+      ? (db.prepare("SELECT id, email, username FROM _users WHERE email = ?").get(cleanEmail) as any)
+      : null;
+    const superuser = !isUserRoute && !user
+      ? (db.prepare("SELECT id, email FROM _superusers WHERE email = ?").get(cleanEmail) as any)
+      : null;
 
     if (!user && !superuser) {
       return res.json({ success: true, message: "If this email is registered, a password reset email has been sent." });
@@ -533,7 +679,7 @@ authRouter.post(["/request-password-reset", "/users/request-password-reset"], as
 });
 
 // 2. Confirm Password Reset
-authRouter.post(["/confirm-password-reset", "/users/confirm-password-reset", "/reset-password"], (req: Request, res: Response) => {
+authRouter.post(["/confirm-password-reset", "/users/confirm-password-reset", "/superusers/confirm-password-reset", "/reset-password"], (req: Request, res: Response) => {
   const { token, password } = req.body;
   if (!token || !password) {
     return res.status(400).json({ error: "Token and new password are required" });

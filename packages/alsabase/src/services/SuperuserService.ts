@@ -90,13 +90,34 @@ export class SuperuserService extends BaseService {
   }
 
   /**
+   * Registers a new superuser account (initial setup if none exist, otherwise requires superuser auth)
+   */
+  async register(
+    email: string,
+    password: string,
+    options?: CommonOptions
+  ): Promise<SuperuserAuthResponse> {
+    const res = await this.send<SuperuserAuthResponse>(
+      "/api/auth/superusers/register",
+      {
+        method: "POST",
+        body: { email, password },
+        ...options,
+      }
+    );
+
+    this.client.authStore.save(res.token, res.user);
+    return res;
+  }
+
+  /**
    * Requests a password reset email for superuser
    */
   async requestPasswordReset(
     email: string,
     options?: CommonOptions
   ): Promise<boolean> {
-    await this.send("/api/auth/request-password-reset", {
+    await this.send("/api/auth/superusers/request-password-reset", {
       method: "POST",
       body: { email },
       ...options,
@@ -113,7 +134,7 @@ export class SuperuserService extends BaseService {
     _passwordConfirm?: string,
     options?: CommonOptions
   ): Promise<boolean> {
-    await this.send("/api/auth/confirm-password-reset", {
+    await this.send("/api/auth/superusers/confirm-password-reset", {
       method: "POST",
       body: { token, password },
       ...options,

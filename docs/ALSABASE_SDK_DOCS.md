@@ -152,6 +152,12 @@ if (!hasSuperuser) {
   );
 }
 
+// Register a superuser (initial setup if none exist, otherwise requires authenticated superuser)
+await ab.superusers.register(
+  "admin2@alsabase.local",
+  "superpassword123",
+);
+
 // Get current superuser profile
 const adminProfile = await ab.superusers.getMe();
 
