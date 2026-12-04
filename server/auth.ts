@@ -405,88 +405,11 @@ authRouter.delete(
   }
 );
 
-// User registration
-authRouter.post("/users/register", (req: Request, res: Response) => {
-  const { username, email, password } = req.body;
-  if (!username || !email || !password) {
-    return res
-      .status(400)
-      .json({ error: "Username, email and password required" });
-  }
-
-  if (password.length < 6) {
-    return res
-      .status(400)
-      .json({ error: "Password must be at least 6 characters" });
-  }
-
-  const existing = db
-    .prepare("SELECT id FROM _users WHERE email = ? OR username = ?")
-    .get(email, username);
-  if (existing) {
-    return res
-      .status(409)
-      .json({ error: "User with this email or username already exists" });
-  }
-
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const password_hash = hashPassword(password);
-
-  db.prepare(
-    `
-    INSERT INTO _users (id, username, email, password_hash, role, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'user', ?, ?)
-  `,
-  ).run(id, username, email, password_hash, now, now);
-
-  try {
-    const colExists = db.prepare("SELECT id FROM _collections WHERE name = 'users'").get();
-    if (colExists) {
-      db.prepare(`
-        INSERT OR REPLACE INTO "users" (id, email, password, name, avatar, verified, emailVisibility, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
-      `).run(id, email, password_hash, req.body.name || username, req.body.avatar || '', now, now);
-    }
-  } catch {}
-
-  // Trigger verification email in background if email is enabled
-  try {
-    const settings = getAllSettings();
-    if (settings.email.enabled) {
-      const verifyToken = crypto.randomBytes(32).toString("hex");
-      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-      db.prepare(`
-        INSERT INTO _auth_tokens (id, user_id, email, type, token, expires_at, created_at)
-        VALUES (?, ?, ?, 'email_verification', ?, ?, ?)
-      `).run(crypto.randomUUID(), id, email, verifyToken, expiresAt, now);
-
-      const origin = req.get("origin") || req.get("host") || "http://localhost:8090";
-      const actionUrl = `${origin.startsWith("http") ? origin : `http://${origin}`}/_/#/verify-email?token=${verifyToken}`;
-      const { subject, body: emailBody } = renderEmailTemplate(settings.email.templates.verification, {
-        ACTION_URL: actionUrl,
-        TOKEN: verifyToken,
-        USER_EMAIL: email,
-      });
-
-      sendEmail({ to: email, subject, html: emailBody }).catch((e: any) => {
-        console.warn("[Auth] Failed to send welcome/verification email:", e.message);
-      });
-    }
-  } catch {}
-
-  const payload: AuthPayload = {
-    id,
-    email,
-    username,
-    isSuperuser: false,
-    role: "user",
-  };
-
-  const token = generateToken(payload);
-  return res.status(201).json({
-    token,
-    user: { id, username, email, role: "user", created_at: now },
+// User registration via /api/auth/users/register is disabled for normal user auth
+authRouter.post("/users/register", (_req: Request, res: Response) => {
+  return res.status(403).json({
+    error: "Registration via /api/auth/users/register is disabled for normal user auth. Use /api/collections/:collection/records instead.",
+    code: 403,
   });
 });
 
