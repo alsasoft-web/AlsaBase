@@ -150,7 +150,7 @@ Creates the initial superuser account (only available when no superusers exist).
 
 #### `POST /api/auth/superusers/register`
 
-Registers a superuser account (allowed without auth only if no superusers exist; otherwise requires `Authorization: Bearer <SUPERUSER_TOKEN>`). Note: `POST /api/auth/users/register` is strictly for regular users and rejects superuser/admin registration attempts or superuser emails with `403 Forbidden`.
+Registers a superuser account (allowed without auth only if no superusers exist; otherwise requires `Authorization: Bearer <SUPERUSER_TOKEN>`). Note: `POST /api/auth/users/register` is strictly for regular users and rejects superuser/admin registration attempts (`isSuperuser: true` or `role: "admin"` / `"superuser"`) with `403 Forbidden`.
 
 - **Body**: `{ "email": "admin@alsabase.local", "password": "strongPassword123" }`
 - **Response**: `201 Created` with `{ "token": "...", "user": { "id": "...", "email": "...", "isSuperuser": true, "role": "admin" } }`

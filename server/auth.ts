@@ -473,16 +473,6 @@ authRouter.post("/users/register", (req: Request, res: Response) => {
       .json({ error: "Password must be at least 6 characters" });
   }
 
-  const cleanEmail = String(email).trim().toLowerCase();
-  const existingSuperuser = db
-    .prepare("SELECT id FROM _superusers WHERE LOWER(email) = ?")
-    .get(cleanEmail);
-  if (existingSuperuser) {
-    return res.status(403).json({
-      error: "This email belongs to a superuser account. Use /api/auth/superusers/register or /api/auth/superusers/login instead.",
-    });
-  }
-
   const existing = db
     .prepare("SELECT id FROM _users WHERE email = ? OR username = ?")
     .get(email, username);
