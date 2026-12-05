@@ -619,6 +619,9 @@ collectionsRouter.delete('/:name/truncate', requireSuperuser, (req: Request, res
 
   try {
     const resRun = db.prepare(`DELETE FROM "${col.name}"`).run();
+    if (col.name === 'users') {
+      db.prepare('DELETE FROM _auth_tokens').run();
+    }
     deleteCollectionFiles(col.name);
     res.json({ success: true, changes: resRun.changes });
   } catch (err: any) {
@@ -946,19 +949,6 @@ collectionsRouter.post('/:collection/records', (req: Request, res: Response) => 
     const insertSql = `INSERT INTO "${col.name}" (${fieldNames.join(', ')}) VALUES (${placeholders.join(', ')})`;
     db.prepare(insertSql).run(...values);
 
-    // Keep _users sync for users / auth collection
-    if (col.name === 'users' || col.type === 'auth') {
-      try {
-        const username = bodyData.username || bodyData.name || (bodyData.email ? bodyData.email.split('@')[0] : id);
-        const email = bodyData.email || '';
-        const passwordHash = bodyData.password || hashPassword(crypto.randomUUID());
-        db.prepare(`
-          INSERT OR REPLACE INTO _users (id, username, email, password_hash, role, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'user', ?, ?)
-        `).run(id, username, email, passwordHash, now, now);
-      } catch {}
-    }
-
     const inserted = db.prepare(`SELECT * FROM "${col.name}" WHERE id = ?`).get(id) as any;
     const formatted = formatRecordOutput(col.fields, inserted, auth, isAuth);
     broadcastRecordEvent('create', col.name, formatted);
@@ -1080,32 +1070,6 @@ collectionsRouter.patch('/:collection/records/:id', (req: Request, res: Response
   try {
     db.prepare(`UPDATE "${col.name}" SET ${updates.join(', ')} WHERE id = ?`).run(...values);
 
-    // Keep _users sync for users / auth collection
-    if (isAuth) {
-      try {
-        const username = bodyData.username || bodyData.name;
-        const email = bodyData.email;
-        if (email || username || bodyData.password) {
-          const userUpdates: string[] = ['updated_at = ?'];
-          const userVals: any[] = [now];
-          if (email) {
-            userUpdates.push('email = ?');
-            userVals.push(email);
-          }
-          if (username) {
-            userUpdates.push('username = ?');
-            userVals.push(username);
-          }
-          if (bodyData.password) {
-            userUpdates.push('password_hash = ?');
-            userVals.push(bodyData.password);
-          }
-          userVals.push(recordId);
-          db.prepare(`UPDATE _users SET ${userUpdates.join(', ')} WHERE id = ?`).run(...userVals);
-        }
-      } catch {}
-    }
-
     const updated = db.prepare(`SELECT * FROM "${col.name}" WHERE id = ?`).get(recordId) as any;
     const formatted = formatRecordOutput(col.fields, updated, auth, isAuth);
     broadcastRecordEvent('update', col.name, formatted);
@@ -1167,6 +1131,11 @@ collectionsRouter.delete('/:collection/records/:id', (req: Request, res: Respons
   }
 
   db.prepare(`DELETE FROM "${col.name}" WHERE id = ?`).run(recordId);
+  if (col.name === 'users') {
+    try {
+      db.prepare('DELETE FROM _auth_tokens WHERE user_id = ?').run(recordId);
+    } catch {}
+  }
   deleteRecordFiles(col.name, recordId);
   broadcastRecordEvent('delete', col.name, formattedExisting || { id: recordId });
   res.json({ success: true, id: recordId });
@@ -1341,14 +1310,6 @@ collectionsRouter.post('/:collection/auth-with-oauth2', async (req: Request, res
     try {
       db.prepare(`INSERT INTO "${col.name}" (${fieldsToInsert.join(', ')}) VALUES (${placeholders.join(', ')})`).run(...values);
       existing = db.prepare(`SELECT * FROM "${col.name}" WHERE id = ?`).get(newId) as any;
-
-      // Keep _users in sync
-      try {
-        db.prepare(`
-          INSERT OR REPLACE INTO _users (id, username, email, password_hash, role, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'user', ?, ?)
-        `).run(newId, userName, cleanEmail, defaultPassword, now, now);
-      } catch {}
     } catch (insertErr: any) {
       return res.status(400).json({ error: `Failed to create auth record: ${insertErr.message}` });
     }
@@ -1435,7 +1396,7 @@ collectionsRouter.post('/:collection/auth-with-password', async (req: Request, r
   const hasUsernameCol = col.fields.some((f) => f.name === 'username');
   const hasNameCol = col.fields.some((f) => f.name === 'name');
 
-  let query = `SELECT * FROM "${col.name}" WHERE email = ?`;
+  let query = `SELECT * FROM "${col.name}" WHERE LOWER(email) = ?`;
   const params: any[] = [cleanIdentity.toLowerCase()];
 
   if (hasUsernameCol) {
@@ -1447,21 +1408,14 @@ collectionsRouter.post('/:collection/auth-with-password', async (req: Request, r
     params.push(cleanIdentity);
   }
 
-  // Query internal user as fallback
-  const userInInternal = db.prepare('SELECT * FROM _users WHERE email = ? OR username = ?').get(cleanIdentity.toLowerCase(), cleanIdentity) as any;
-
-  let record = db.prepare(query).get(...params) as any;
-  if (!record && userInInternal && (col.name === 'users' || col.type === 'auth')) {
-    record = db.prepare(`SELECT * FROM "${col.name}" WHERE id = ?`).get(userInInternal.id) as any;
-  }
-
-  const passwordHash = record?.password || userInInternal?.password_hash;
+  const record = db.prepare(query).get(...params) as any;
+  const passwordHash = record?.password || record?.password_hash;
 
   if (!record || !passwordHash || !verifyPassword(password, passwordHash)) {
     return res.status(400).json({ error: 'Failed to authenticate: Invalid identity or password' });
   }
 
-  const cleanEmail = record.email || userInInternal?.email || '';
+  const cleanEmail = record.email || '';
 
   // Check MFA requirement
   if (col.options?.allowMfa) {
@@ -1498,9 +1452,9 @@ collectionsRouter.post('/:collection/auth-with-password', async (req: Request, r
   const authPayload: AuthPayload = {
     id: record.id,
     email: cleanEmail,
-    username: record.username || record.name || userInInternal?.username || cleanEmail.split('@')[0] || record.id,
+    username: record.username || record.name || cleanEmail.split('@')[0] || record.id,
     isSuperuser: false,
-    role: record.role || userInInternal?.role || 'user'
+    role: record.role || 'user'
   };
 
   const token = generateToken(authPayload);

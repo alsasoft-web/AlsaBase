@@ -53,16 +53,6 @@ export function initSystemTables() {
       updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS _users (
-      id TEXT PRIMARY KEY,
-      username TEXT UNIQUE NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      role TEXT DEFAULT 'user',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
     CREATE TABLE IF NOT EXISTS _collections (
       id TEXT PRIMARY KEY,
       name TEXT UNIQUE NOT NULL,
@@ -204,8 +194,6 @@ export function initSystemTables() {
     -- Performance Indexes
     CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON _logs(timestamp DESC);
     CREATE INDEX IF NOT EXISTS idx_logs_level ON _logs(level);
-    CREATE INDEX IF NOT EXISTS idx_users_email ON _users(email);
-    CREATE INDEX IF NOT EXISTS idx_users_username ON _users(username);
     CREATE INDEX IF NOT EXISTS idx_auth_tokens_token ON _auth_tokens(token);
     CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON _auth_tokens(user_id);
     CREATE INDEX IF NOT EXISTS idx_crons_name ON _crons(name);

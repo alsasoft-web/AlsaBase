@@ -449,6 +449,62 @@ authRouter.delete(
   }
 );
 
+function getUsersTableColumns(): Set<string> {
+  try {
+    const tableCols = db.prepare(`PRAGMA table_info("users")`).all() as { name: string }[];
+    return new Set(tableCols.map((c) => c.name));
+  } catch {
+    return new Set();
+  }
+}
+
+function findUserByIdentity(identity: string, emailOnly = false): any {
+  const colNames = getUsersTableColumns();
+  if (colNames.size === 0) return null;
+
+  const cleanIdentity = String(identity).trim();
+  const conditions: string[] = [];
+  const params: any[] = [];
+
+  if (colNames.has("email")) {
+    conditions.push("LOWER(email) = ?");
+    params.push(cleanIdentity.toLowerCase());
+  }
+  if (!emailOnly) {
+    if (colNames.has("username")) {
+      conditions.push("username = ?");
+      params.push(cleanIdentity);
+    }
+    if (colNames.has("name")) {
+      conditions.push("name = ?");
+      params.push(cleanIdentity);
+    }
+    if (colNames.has("display_name")) {
+      conditions.push("display_name = ?");
+      params.push(cleanIdentity);
+    }
+  }
+
+  if (conditions.length === 0) return null;
+  return db.prepare(`SELECT * FROM "users" WHERE ${conditions.join(" OR ")}`).get(...params) as any;
+}
+
+function findUserById(id: string): any {
+  try {
+    return db.prepare(`SELECT * FROM "users" WHERE id = ?`).get(id) as any;
+  } catch {
+    return null;
+  }
+}
+
+function getUserPasswordHash(user: any): string | undefined {
+  return user?.password || user?.password_hash;
+}
+
+function getUserDisplayUsername(user: any): string {
+  return user?.username || user?.name || user?.display_name || user?.email?.split("@")[0] || user?.id;
+}
+
 // User registration (strictly for regular users, never superusers)
 authRouter.post("/users/register", (req: Request, res: Response) => {
   const { username, email, password, isSuperuser, role } = req.body;
@@ -473,10 +529,17 @@ authRouter.post("/users/register", (req: Request, res: Response) => {
       .json({ error: "Password must be at least 6 characters" });
   }
 
-  const existing = db
-    .prepare("SELECT id FROM _users WHERE email = ? OR username = ?")
-    .get(email, username);
-  if (existing) {
+  const colNames = getUsersTableColumns();
+  if (colNames.size === 0) {
+    return res.status(500).json({ error: "Users collection table is not initialized" });
+  }
+
+  const cleanEmail = String(email).trim().toLowerCase();
+  const cleanUsername = String(username).trim();
+
+  const existingByEmail = findUserByIdentity(cleanEmail, true);
+  const existingByUsername = colNames.has("username") ? findUserByIdentity(cleanUsername, false) : null;
+  if (existingByEmail || existingByUsername) {
     return res
       .status(409)
       .json({ error: "User with this email or username already exists" });
@@ -486,22 +549,32 @@ authRouter.post("/users/register", (req: Request, res: Response) => {
   const now = new Date().toISOString();
   const password_hash = hashPassword(password);
 
-  db.prepare(
-    `
-    INSERT INTO _users (id, username, email, password_hash, role, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'user', ?, ?)
-  `,
-  ).run(id, username, email, password_hash, now, now);
+  const candidateValues: Record<string, any> = {
+    id,
+    email: cleanEmail,
+    username: cleanUsername,
+    password: password_hash,
+    name: req.body.name || cleanUsername,
+    display_name: req.body.display_name || req.body.name || cleanUsername,
+    avatar: req.body.avatar || '',
+    avatar_url: req.body.avatar_url || req.body.avatar || '',
+    role: 'user',
+    verified: 0,
+    emailVisibility: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  const insertCols = Object.keys(candidateValues).filter((c) => colNames.has(c));
+  const placeholders = insertCols.map(() => '?').join(', ');
+  const quotedCols = insertCols.map((c) => `"${c}"`).join(', ');
 
   try {
-    const colExists = db.prepare("SELECT id FROM _collections WHERE name = 'users'").get();
-    if (colExists) {
-      db.prepare(`
-        INSERT OR REPLACE INTO "users" (id, email, password, name, avatar, verified, emailVisibility, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
-      `).run(id, email, password_hash, req.body.name || username, req.body.avatar || '', now, now);
-    }
-  } catch {}
+    db.prepare(`INSERT INTO "users" (${quotedCols}) VALUES (${placeholders})`).run(
+      ...insertCols.map((c) => candidateValues[c])
+    );
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message });
+  }
 
   // Trigger verification email in background if email is enabled
   try {
@@ -560,17 +633,17 @@ authRouter.post("/users/login", (req: Request, res: Response) => {
       .json({ error: "Email/username and password required" });
   }
 
-  const user = db
-    .prepare("SELECT * FROM _users WHERE email = ? OR username = ?")
-    .get(identity, identity) as any;
-  if (!user || !verifyPassword(password, user.password_hash)) {
+  const user = findUserByIdentity(identity, false);
+  const passwordHash = getUserPasswordHash(user);
+  if (!user || !passwordHash || !verifyPassword(password, passwordHash)) {
     return res.status(401).json({ error: "Invalid user credentials" });
   }
 
+  const displayUsername = getUserDisplayUsername(user);
   const payload: AuthPayload = {
     id: user.id,
     email: user.email,
-    username: user.username,
+    username: displayUsername,
     isSuperuser: false,
     role: user.role || "user",
   };
@@ -580,7 +653,7 @@ authRouter.post("/users/login", (req: Request, res: Response) => {
     token,
     user: {
       id: user.id,
-      username: user.username,
+      username: displayUsername,
       email: user.email,
       role: user.role || "user",
       created_at: user.created_at,
@@ -597,15 +670,17 @@ authRouter.get("/users/me", requireAuth, (req: Request, res: Response) => {
     });
   }
 
-  const user = db
-    .prepare(
-      "SELECT id, username, email, role, created_at FROM _users WHERE id = ?",
-    )
-    .get(auth.id) as any;
+  const user = findUserById(auth.id);
   if (!user) {
     return res.status(404).json({ error: "User not found" });
   }
-  return res.json(user);
+  return res.json({
+    id: user.id,
+    username: getUserDisplayUsername(user),
+    email: user.email,
+    role: user.role || "user",
+    created_at: user.created_at,
+  });
 });
 
 // --- EMAIL AUTHENTICATION ENDPOINTS ---
@@ -622,7 +697,7 @@ authRouter.post(["/request-password-reset", "/users/request-password-reset", "/s
     const isSuperuserRoute = req.path.startsWith("/superusers/");
     const isUserRoute = req.path.startsWith("/users/");
     const user = !isSuperuserRoute
-      ? (db.prepare("SELECT id, email, username FROM _users WHERE email = ?").get(cleanEmail) as any)
+      ? findUserByIdentity(cleanEmail, true)
       : null;
     const superuser = !isUserRoute && !user
       ? (db.prepare("SELECT id, email FROM _superusers WHERE email = ?").get(cleanEmail) as any)
@@ -691,7 +766,6 @@ authRouter.post(["/confirm-password-reset", "/users/confirm-password-reset", "/s
   }
 
   const newHash = hashPassword(password);
-  db.prepare("UPDATE _users SET password_hash = ?, updated_at = ? WHERE id = ?").run(newHash, now, authRow.user_id);
   db.prepare("UPDATE _superusers SET password_hash = ?, updated_at = ? WHERE id = ?").run(newHash, now, authRow.user_id);
   try {
     db.prepare(`UPDATE "users" SET password = ?, updated_at = ? WHERE id = ?`).run(newHash, now, authRow.user_id);
@@ -710,7 +784,7 @@ authRouter.post(["/request-verification", "/users/request-verification"], async 
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const user = db.prepare("SELECT id, email FROM _users WHERE email = ?").get(cleanEmail) as any;
+    const user = findUserByIdentity(cleanEmail, true);
     if (!user) {
       return res.json({ success: true, message: "If this email is registered, a verification link has been sent." });
     }
@@ -769,10 +843,7 @@ authRouter.post(["/confirm-verification", "/users/confirm-verification"], (req: 
   }
 
   try {
-    db.prepare("UPDATE _users SET verified = 1, updated_at = ? WHERE id = ?").run(now, authRow.user_id);
-  } catch {}
-  try {
-    db.prepare("UPDATE users SET verified = 1, updated_at = ? WHERE id = ?").run(now, authRow.user_id);
+    db.prepare(`UPDATE "users" SET verified = 1, updated_at = ? WHERE id = ?`).run(now, authRow.user_id);
   } catch {}
 
   db.prepare("DELETE FROM _auth_tokens WHERE id = ?").run(authRow.id);
@@ -794,7 +865,7 @@ authRouter.post(["/request-email-change", "/users/request-email-change"], requir
     }
 
     const cleanNewEmail = newEmail.trim().toLowerCase();
-    const existing = db.prepare("SELECT id FROM _users WHERE email = ? AND id != ?").get(cleanNewEmail, auth.id);
+    const existing = db.prepare(`SELECT id FROM "users" WHERE LOWER(email) = ? AND id != ?`).get(cleanNewEmail, auth.id);
     if (existing) {
       return res.status(409).json({ error: "This email address is already in use." });
     }
@@ -852,16 +923,14 @@ authRouter.post(["/confirm-email-change", "/users/confirm-email-change"], (req: 
   }
 
   if (password) {
-    const user = db.prepare("SELECT password_hash FROM _users WHERE id = ?").get(authRow.user_id) as any;
-    if (user && !verifyPassword(password, user.password_hash)) {
+    const user = findUserById(authRow.user_id);
+    const passwordHash = getUserPasswordHash(user);
+    if (user && passwordHash && !verifyPassword(password, passwordHash)) {
       return res.status(401).json({ error: "Invalid password confirmation" });
     }
   }
 
-  db.prepare("UPDATE _users SET email = ?, updated_at = ? WHERE id = ?").run(authRow.new_email, now, authRow.user_id);
-  try {
-    db.prepare("UPDATE users SET email = ?, updated_at = ? WHERE id = ?").run(authRow.new_email, now, authRow.user_id);
-  } catch {}
+  db.prepare(`UPDATE "users" SET email = ?, updated_at = ? WHERE id = ?`).run(authRow.new_email, now, authRow.user_id);
 
   db.prepare("DELETE FROM _auth_tokens WHERE id = ?").run(authRow.id);
   return res.json({ success: true, message: "Email address updated successfully.", email: authRow.new_email });
@@ -876,7 +945,7 @@ authRouter.post(["/request-otp", "/users/request-otp"], async (req: Request, res
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const user = db.prepare("SELECT id, email, username FROM _users WHERE email = ?").get(cleanEmail) as any;
+    const user = findUserByIdentity(cleanEmail, true);
     if (!user) {
       return res.status(404).json({ error: "No account found with this email" });
     }
@@ -941,17 +1010,18 @@ authRouter.post(["/verify-otp", "/users/verify-otp"], (req: Request, res: Respon
 
   clearFailedOtpAttempts(`otp:${cleanEmail}`);
 
-  const user = db.prepare("SELECT id, username, email, role, created_at FROM _users WHERE id = ?").get(authRow.user_id) as any;
+  const user = findUserById(authRow.user_id);
   if (!user) {
     return res.status(404).json({ error: "User not found" });
   }
 
   db.prepare("DELETE FROM _auth_tokens WHERE id = ?").run(authRow.id);
 
+  const displayUsername = getUserDisplayUsername(user);
   const payload: AuthPayload = {
     id: user.id,
     email: user.email,
-    username: user.username,
+    username: displayUsername,
     isSuperuser: false,
     role: user.role || "user",
   };
@@ -961,7 +1031,7 @@ authRouter.post(["/verify-otp", "/users/verify-otp"], (req: Request, res: Respon
     token,
     user: {
       id: user.id,
-      username: user.username,
+      username: displayUsername,
       email: user.email,
       role: user.role || "user",
       created_at: user.created_at,
