@@ -125,6 +125,8 @@ Refreshes an active session token and returns the current user profile.
 
 ### Superuser / Admin Authentication & Management (`/api/auth/superusers/...`)
 
+> Superuser login (`/api/auth/superusers/login`) is strictly for the admin dashboard and API calls requiring superuser privileges. Superusers cannot log in via `/api/auth/users/login` or `/api/collections/:collection/auth-with-password`, and superuser tokens are rejected on `/api/auth/users/me` and `/api/auth/users/request-email-change`.
+
 #### `POST /api/auth/superusers/login` (Alias: `/api/admins/auth-with-password`)
 
 - **Body**: `{ "email": "admin@alsabase.local", "password": "superpassword" }`

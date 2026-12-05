@@ -1411,13 +1411,22 @@ collectionsRouter.post('/:collection/auth-with-oauth2', async (req: Request, res
 // 3. Authenticate record with password
 collectionsRouter.post('/:collection/auth-with-password', async (req: Request, res: Response) => {
   const collectionName = getParam(req.params.collection);
+  if (collectionName === '_superusers') {
+    return res.status(403).json({ error: 'Superuser authentication must use /api/auth/superusers/login' });
+  }
   const col = getCollection(collectionName);
   if (!col) return res.status(404).json({ error: 'Collection not found' });
   if (col.type !== 'auth' && col.name !== 'users') {
     return res.status(400).json({ error: `Collection '${collectionName}' is not an auth collection` });
   }
 
-  const { identity, password } = req.body;
+  const { identity, password, isSuperuser, role } = req.body;
+  if (
+    isSuperuser === true ||
+    (typeof role === 'string' && ['admin', 'superuser'].includes(role.trim().toLowerCase()))
+  ) {
+    return res.status(403).json({ error: 'Superusers cannot log in via collection auth endpoints. Use /api/auth/superusers/login instead.' });
+  }
   if (!identity || !password) {
     return res.status(400).json({ error: 'Identity (email, username, or name) and password are required' });
   }
@@ -1506,6 +1515,9 @@ collectionsRouter.post('/:collection/auth-with-password', async (req: Request, r
 // 4. Verify MFA / OTP code to complete login
 collectionsRouter.post(['/:collection/auth-with-mfa', '/:collection/auth-with-otp'], (req: Request, res: Response) => {
   const collectionName = getParam(req.params.collection);
+  if (collectionName === '_superusers') {
+    return res.status(403).json({ error: 'Superuser authentication must use /api/auth/superusers/login' });
+  }
   const col = getCollection(collectionName);
   if (!col) return res.status(404).json({ error: 'Collection not found' });
 
@@ -1569,6 +1581,9 @@ collectionsRouter.post(['/:collection/auth-with-mfa', '/:collection/auth-with-ot
 // 5. Request / Resend MFA or OTP Code
 collectionsRouter.post(['/:collection/request-mfa-otp', '/:collection/request-otp'], async (req: Request, res: Response) => {
   const collectionName = getParam(req.params.collection);
+  if (collectionName === '_superusers') {
+    return res.status(403).json({ error: 'Superuser authentication must use /api/auth/superusers/login' });
+  }
   const col = getCollection(collectionName);
   if (!col) return res.status(404).json({ error: 'Collection not found' });
 

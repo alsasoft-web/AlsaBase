@@ -543,9 +543,17 @@ authRouter.post("/users/register", (req: Request, res: Response) => {
   });
 });
 
-// User login
+// User login (strictly for regular users, never superusers)
 authRouter.post("/users/login", (req: Request, res: Response) => {
-  const { identity, password } = req.body; // identity can be email or username
+  const { identity, password, isSuperuser, role } = req.body; // identity can be email or username
+  if (
+    isSuperuser === true ||
+    (typeof role === "string" && ["admin", "superuser"].includes(role.trim().toLowerCase()))
+  ) {
+    return res.status(403).json({
+      error: "Superusers cannot log in via /api/auth/users/login. Use /api/auth/superusers/login instead.",
+    });
+  }
   if (!identity || !password) {
     return res
       .status(400)
@@ -580,15 +588,12 @@ authRouter.post("/users/login", (req: Request, res: Response) => {
   });
 });
 
-// Current user profile
+// Current user profile (regular users only)
 authRouter.get("/users/me", requireAuth, (req: Request, res: Response) => {
   const auth = (req as any).auth as AuthPayload;
   if (auth.isSuperuser) {
-    return res.json({
-      id: auth.id,
-      email: auth.email,
-      isSuperuser: true,
-      role: "admin",
+    return res.status(403).json({
+      error: "Superuser tokens cannot be used on /api/auth/users/me. Use /api/auth/superusers/me instead.",
     });
   }
 
@@ -778,6 +783,11 @@ authRouter.post(["/confirm-verification", "/users/confirm-verification"], (req: 
 authRouter.post(["/request-email-change", "/users/request-email-change"], requireAuth, async (req: Request, res: Response) => {
   try {
     const auth = (req as any).auth as AuthPayload;
+    if (auth.isSuperuser) {
+      return res.status(403).json({
+        error: "Superusers cannot use user email change endpoints.",
+      });
+    }
     const { newEmail } = req.body;
     if (!newEmail) {
       return res.status(400).json({ error: "New email address is required" });
