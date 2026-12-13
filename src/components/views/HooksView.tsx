@@ -48,6 +48,8 @@ import {
   HooksOverview,
   HookRouteDef,
   HookCommandDef,
+  LogEntry,
+  subscribeLogs,
 } from "../../api/client";
 import { NpmPackagesModal } from "../NpmPackagesModal";
 import { VSCodeFileTree } from "../VSCodeFileTree";
@@ -360,6 +362,9 @@ export const HooksView: React.FC = () => {
   ]);
   const [testResult, setTestResult] = useState<any>(null);
   const [testLoading, setTestLoading] = useState(false);
+  const [testLogs, setTestLogs] = useState<LogEntry[]>([]);
+  const [testLogListening, setTestLogListening] = useState(false);
+  const testLogsEndRef = useRef<HTMLDivElement | null>(null);
   const [routesSearchQuery, setRoutesSearchQuery] = useState("");
 
   const groupedRoutes = useMemo(() => {
@@ -836,12 +841,54 @@ export const HooksView: React.FC = () => {
     });
   };
 
+  useEffect(() => {
+    if (!testRouteModalOpen || !testLogListening || !testingRoute) return;
+
+    const targetSourceFile = testingRoute.sourceFile;
+    const targetRoutePath = testingRoute.path;
+    const activePath = (testPath.trim() || targetRoutePath).split("?")[0];
+
+    const unsub = subscribeLogs((newLog) => {
+      if (!newLog) return;
+      const logPath = newLog.path || "";
+      const meta = newLog.metadata_json || "";
+
+      const matchesSource =
+        !!targetSourceFile &&
+        (logPath === `/_hooks/${targetSourceFile}` ||
+          meta.includes(`"sourceFile":"${targetSourceFile}"`));
+      const matchesRoute =
+        logPath === targetRoutePath ||
+        logPath === activePath ||
+        logPath.startsWith(`${activePath}?`) ||
+        meta.includes(`"hookPath":"${targetRoutePath}"`) ||
+        meta.includes(`"route":"${targetRoutePath}"`);
+
+      if (!matchesSource && !matchesRoute) return;
+
+      setTestLogs((prev) => {
+        if (prev.some((l) => l.id === newLog.id)) return prev;
+        return [...prev.slice(-499), newLog];
+      });
+    });
+
+    return () => unsub();
+  }, [testRouteModalOpen, testLogListening, testingRoute, testPath]);
+
+  useEffect(() => {
+    if (testLogs.length > 0 && testLogsEndRef.current) {
+      testLogsEndRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [testLogs]);
+
   const handleOpenTestRoute = (route: HookRouteDef) => {
     setTestingRoute(route);
     setTestMethod(route.method === "ALL" ? "GET" : route.method);
     setTestPath(route.path);
     setTestQueryParams([{ id: String(Date.now()), key: "", value: "" }]);
     setTestResult(null);
+    setTestLogs([]);
+    setTestLogListening(false);
     const initialJson = '{\n  "test": "test"\n}';
     setTestRequestBody(initialJson);
     setTestBodyFields(parseJsonToFields(initialJson));
@@ -947,6 +994,8 @@ export const HooksView: React.FC = () => {
     if (!testingRoute) return;
     setTestLoading(true);
     setTestResult(null);
+    setTestLogs([]);
+    setTestLogListening(true);
 
     const token =
       localStorage.getItem("alsabase_token") ||
@@ -3424,7 +3473,10 @@ cronAdd("daily_summary", "0 0 * * *", () => {
       {/* MODAL: Test Route */}
       <Modal
         opened={testRouteModalOpen}
-        onClose={() => setTestRouteModalOpen(false)}
+        onClose={() => {
+          setTestRouteModalOpen(false);
+          setTestLogListening(false);
+        }}
         title={
           <Group gap="xs">
             <IconPlayerPlay size={18} color="#10e57a" />
@@ -3824,6 +3876,120 @@ cronAdd("daily_summary", "0 0 * * *", () => {
             >
               Send Request
             </Button>
+
+            {(testLoading || testLogs.length > 0) && (
+              <Paper
+                p="sm"
+                withBorder
+                style={{
+                  background: "var(--color-bg-well)",
+                  borderColor: "var(--color-border)",
+                }}
+              >
+                <Group justify="space-between" mb="xs">
+                  <Group gap="xs">
+                    <IconTerminal2 size={14} color="#10e57a" />
+                    <Text
+                      size="xs"
+                      fw={600}
+                      style={{ color: "var(--color-text-primary)" }}
+                    >
+                      Execution Logs
+                    </Text>
+                    <Badge size="xs" variant="light" color="teal">
+                      {testLogs.length}
+                    </Badge>
+                    {testLoading && (
+                      <Badge size="xs" variant="dot" color="green">
+                        Listening
+                      </Badge>
+                    )}
+                  </Group>
+                  {testLogs.length > 0 && (
+                    <Button
+                      size="compact-xs"
+                      variant="subtle"
+                      color="dimmed"
+                      onClick={() => setTestLogs([])}
+                    >
+                      Clear
+                    </Button>
+                  )}
+                </Group>
+                <Box
+                  style={{
+                    maxHeight: 220,
+                    overflowY: "auto",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "11px",
+                    lineHeight: 1.5,
+                    background: "rgba(0, 0, 0, 0.25)",
+                    borderRadius: 6,
+                    padding: "8px 10px",
+                  }}
+                >
+                  {testLogs.length === 0 ? (
+                    <Text size="xs" c="dimmed" style={{ fontFamily: "var(--font-mono)" }}>
+                      Waiting for hook logs...
+                    </Text>
+                  ) : (
+                    testLogs.map((lg) => {
+                      const isErr =
+                        lg.level === "ERROR" || (lg.status || 200) >= 500;
+                      const isWarn =
+                        !isErr &&
+                        (lg.level === "WARN" || (lg.status || 200) >= 400);
+                      const timeStr = new Date(lg.timestamp).toLocaleTimeString(
+                        [],
+                        { hour12: false },
+                      );
+                      return (
+                        <div
+                          key={lg.id}
+                          style={{
+                            display: "flex",
+                            gap: "8px",
+                            alignItems: "flex-start",
+                            marginBottom: "4px",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          <span style={{ color: "var(--color-text-dimmed)", flexShrink: 0 }}>
+                            {timeStr}
+                          </span>
+                          <span
+                            style={{
+                              color: isErr
+                                ? "#f87171"
+                                : isWarn
+                                  ? "#facc15"
+                                  : "#10e57a",
+                              fontWeight: 700,
+                              flexShrink: 0,
+                            }}
+                          >
+                            [{lg.method || lg.level}]
+                          </span>
+                          <span
+                            style={{
+                              color: isErr
+                                ? "#fca5a5"
+                                : isWarn
+                                  ? "#fde047"
+                                  : "var(--color-text-secondary)",
+                            }}
+                          >
+                            {lg.error_message ||
+                              `${lg.path || ""} (${lg.status ?? 200}${lg.duration_ms ? ` · ${lg.duration_ms}ms` : ""})`}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                  <div ref={testLogsEndRef} />
+                </Box>
+              </Paper>
+            )}
 
             {testResult && (
               <Paper
