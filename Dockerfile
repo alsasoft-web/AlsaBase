@@ -24,6 +24,17 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8090
+ENV CHROMIUM_PATH=/usr/bin/chromium-browser
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+
+# Install Chromium and system libraries so Playwright/headless browser hooks survive container restarts
+RUN apk add --no-cache \
+  chromium \
+  nss \
+  freetype \
+  harfbuzz \
+  ca-certificates \
+  ttf-freefont
 
 # Copy package descriptors and install dependencies
 COPY package*.json ./
