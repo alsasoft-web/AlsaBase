@@ -63,6 +63,27 @@ interface BodyFieldRow {
   type: "string" | "number" | "boolean" | "json";
 }
 
+interface QueryParamRow {
+  id: string;
+  key: string;
+  value: string;
+}
+
+function buildTestRequestUrl(
+  basePath: string,
+  params: QueryParamRow[],
+): string {
+  const activeParams = params.filter((p) => p.key.trim() !== "");
+  if (activeParams.length === 0) return basePath;
+  const searchParams = new URLSearchParams();
+  for (const p of activeParams) {
+    searchParams.append(p.key.trim(), p.value);
+  }
+  const qs = searchParams.toString();
+  if (!qs) return basePath;
+  return basePath.includes("?") ? `${basePath}&${qs}` : `${basePath}?${qs}`;
+}
+
 function parseJsonToFields(jsonStr: string): BodyFieldRow[] {
   try {
     const parsed = JSON.parse(jsonStr);
@@ -326,6 +347,10 @@ export const HooksView: React.FC = () => {
   const [testRouteModalOpen, setTestRouteModalOpen] = useState(false);
   const [testingRoute, setTestingRoute] = useState<HookRouteDef | null>(null);
   const [testMethod, setTestMethod] = useState("GET");
+  const [testPath, setTestPath] = useState("");
+  const [testQueryParams, setTestQueryParams] = useState<QueryParamRow[]>([
+    { id: "1", key: "", value: "" },
+  ]);
   const [testRequestBody, setTestRequestBody] = useState(
     '{\n  "test": "test"\n}',
   );
@@ -814,12 +839,36 @@ export const HooksView: React.FC = () => {
   const handleOpenTestRoute = (route: HookRouteDef) => {
     setTestingRoute(route);
     setTestMethod(route.method === "ALL" ? "GET" : route.method);
+    setTestPath(route.path);
+    setTestQueryParams([{ id: String(Date.now()), key: "", value: "" }]);
     setTestResult(null);
     const initialJson = '{\n  "test": "test"\n}';
     setTestRequestBody(initialJson);
     setTestBodyFields(parseJsonToFields(initialJson));
     setTestBodyMode("fields");
     setTestRouteModalOpen(true);
+  };
+
+  const handleUpdateQueryParam = (id: string, key: string, value: string) => {
+    setTestQueryParams((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, key, value } : p)),
+    );
+  };
+
+  const handleAddQueryParam = () => {
+    setTestQueryParams((prev) => [
+      ...prev,
+      { id: String(Date.now() + Math.random()), key: "", value: "" },
+    ]);
+  };
+
+  const handleRemoveQueryParam = (id: string) => {
+    setTestQueryParams((prev) => {
+      const updated = prev.filter((p) => p.id !== id);
+      return updated.length > 0
+        ? updated
+        : [{ id: String(Date.now()), key: "", value: "" }];
+    });
   };
 
   const handleToggleBodyMode = (mode: "fields" | "json") => {
@@ -926,7 +975,11 @@ export const HooksView: React.FC = () => {
         }
       }
 
-      const res = await fetch(testingRoute.path, options);
+      const requestUrl = buildTestRequestUrl(
+        testPath.trim() || testingRoute.path,
+        testQueryParams,
+      );
+      const res = await fetch(requestUrl, options);
       const text = await res.text();
       let parsed: any;
       try {
@@ -3393,8 +3446,143 @@ cronAdd("daily_summary", "0 0 * * *", () => {
                 onChange={(val) => setTestMethod(val || "GET")}
                 data={["GET", "POST", "PUT", "PATCH", "DELETE"]}
               />
-              <TextInput label="Path" value={testingRoute.path} disabled />
+              <TextInput
+                label="Path"
+                value={testPath}
+                onChange={(e) => setTestPath(e.currentTarget.value)}
+                styles={{
+                  input: {
+                    fontFamily: "var(--font-mono)",
+                    fontSize: "12px",
+                  },
+                }}
+              />
             </Group>
+
+            <Stack gap="xs">
+              <Group justify="space-between" align="center">
+                <Text
+                  size="xs"
+                  fw={600}
+                  style={{ color: "var(--color-text-secondary)" }}
+                >
+                  Query Parameters
+                </Text>
+                {testQueryParams.some((p) => p.key.trim() !== "") && (
+                  <Text
+                    size="xs"
+                    style={{
+                      fontFamily: "var(--font-mono)",
+                      color: "var(--color-text-muted)",
+                      maxWidth: "70%",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={buildTestRequestUrl(
+                      testPath.trim() || testingRoute.path,
+                      testQueryParams,
+                    )}
+                  >
+                    {buildTestRequestUrl(
+                      testPath.trim() || testingRoute.path,
+                      testQueryParams,
+                    )}
+                  </Text>
+                )}
+              </Group>
+
+              <Paper
+                p="sm"
+                withBorder
+                style={{
+                  background: "var(--color-bg-well)",
+                  borderColor: "var(--color-border)",
+                }}
+              >
+                <Stack gap="xs">
+                  {testQueryParams.map((param) => (
+                    <Group key={param.id} gap="xs" align="center">
+                      <TextInput
+                        placeholder="Key (e.g. page)"
+                        size="xs"
+                        value={param.key}
+                        onChange={(e) =>
+                          handleUpdateQueryParam(
+                            param.id,
+                            e.currentTarget.value,
+                            param.value,
+                          )
+                        }
+                        style={{ flex: 1 }}
+                        styles={{
+                          input: {
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "12px",
+                          },
+                        }}
+                      />
+                      <TextInput
+                        placeholder="Value (e.g. 1)"
+                        size="xs"
+                        value={param.value}
+                        onChange={(e) =>
+                          handleUpdateQueryParam(
+                            param.id,
+                            param.key,
+                            e.currentTarget.value,
+                          )
+                        }
+                        style={{ flex: 1.5 }}
+                        styles={{
+                          input: {
+                            fontFamily: "var(--font-mono)",
+                            fontSize: "12px",
+                          },
+                        }}
+                      />
+                      <ActionIcon
+                        size="sm"
+                        variant="subtle"
+                        color="red"
+                        onClick={() => handleRemoveQueryParam(param.id)}
+                        title="Remove Parameter"
+                      >
+                        <IconTrash size={14} />
+                      </ActionIcon>
+                    </Group>
+                  ))}
+
+                  <Group justify="space-between" mt={4}>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      leftSection={<IconPlus size={12} />}
+                      onClick={handleAddQueryParam}
+                      style={{
+                        backgroundColor: "var(--color-neon-dim)",
+                        color: "var(--color-neon-primary)",
+                        border: "1px solid var(--color-border-glow)",
+                      }}
+                    >
+                      Add Parameter
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      color="dimmed"
+                      onClick={() =>
+                        setTestQueryParams([
+                          { id: String(Date.now()), key: "", value: "" },
+                        ])
+                      }
+                    >
+                      Clear Parameters
+                    </Button>
+                  </Group>
+                </Stack>
+              </Paper>
+            </Stack>
 
             {["POST", "PUT", "PATCH"].includes(testMethod) && (
               <Stack gap="xs">

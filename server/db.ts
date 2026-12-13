@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-const DATA_DIR = process.env.DATA_DIR || path.resolve(process.cwd(), "data");
+export const DATA_DIR =
+  process.env.DATA_DIR || path.resolve(process.cwd(), "data");
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }

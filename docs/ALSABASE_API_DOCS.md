@@ -1489,6 +1489,8 @@ Clears all logs for an application via `?appId=...` or `?appSlug=...` (Requires 
 
 Provides an interactive shell session over WebSocket for running package post-install commands (e.g. `npx playwright install`), npm scripts, and server diagnostics.
 
+> **Package & Browser Persistence**: Custom packages installed via `/api/hooks/packages/install` or via `npm install` in the Web Terminal are recorded in `data/custom-packages.json` and automatically restored on server startup if missing from `node_modules` (e.g. after a container rebuild). Additionally, `PLAYWRIGHT_BROWSERS_PATH` defaults to `data/pw-browsers` when unset so downloaded Playwright browsers persist in the `./data` volume.
+
 #### `GET /api/terminal/info`
 Returns basic server environment metadata for the terminal (Requires Superuser).
 - **Response**:

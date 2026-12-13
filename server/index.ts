@@ -11,7 +11,11 @@ import { requestLoggerMiddleware, errorHandlerMiddleware } from "./logger";
 import { authMiddleware, authRouter } from "./auth";
 import { collectionsRouter } from "./crud";
 import { hooksRouter } from "./hooksRouter";
-import { initHooks, executeHooksRoute } from "./hooks";
+import { initHooks, executeHooksRoute, loadAllHooks } from "./hooks";
+import {
+  ensurePlaywrightBrowsersEnv,
+  restoreCustomPackagesOnStartup,
+} from "./packages";
 import { logsRouter } from "./logsRouter";
 import { staticHostingMiddleware, initPublicDir, staticRouter } from "./static";
 import { realtimeRouter, initWebSocketServer, initSocketIOServer } from "./events";
@@ -73,9 +77,11 @@ initSocketIOServer(server);
 initWebSocketServer(server);
 initTerminalServer(server);
 
-// Initialize default collections, initial superuser check, hooks engine, public directory & auto backup scheduler
+// Initialize default collections, Playwright browser path, hooks engine, public directory & auto backup scheduler
+ensurePlaywrightBrowsersEnv();
 initDefaultCollections();
 initHooks();
+restoreCustomPackagesOnStartup(() => loadAllHooks());
 initPublicDir();
 setupAutoBackupScheduler();
 

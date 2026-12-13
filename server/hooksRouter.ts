@@ -18,6 +18,10 @@ import {
   cancelRunningCommand,
   initHooksDir
 } from './hooks';
+import {
+  recordCustomPackageInstall,
+  removeCustomPackageRecord
+} from './packages';
 
 export const hooksRouter = Router();
 
@@ -670,7 +674,10 @@ hooksRouter.post('/packages/install', requireSuperuser, async (req: Request, res
     const execAsync = promisify(exec);
 
     const { stdout, stderr } = await execAsync(`npm install ${sanitizedName} --save`, { cwd: process.cwd() });
-    
+
+    // Persist installed package to data/custom-packages.json so it survives container rebuilds
+    recordCustomPackageInstall(sanitizedName);
+
     // Clear hook module cache & reload hooks
     await loadAllHooks();
 
@@ -703,6 +710,7 @@ hooksRouter.post('/packages/uninstall', requireSuperuser, async (req: Request, r
     const execAsync = promisify(exec);
 
     const { stdout, stderr } = await execAsync(`npm uninstall ${sanitizedName}`, { cwd: process.cwd() });
+    removeCustomPackageRecord(sanitizedName);
     await loadAllHooks();
 
     res.json({

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { AuthPayload, verifyToken, requireSuperuser } from "./auth";
+import { readRootDependencies, syncCustomPackagesDiff } from "./packages";
 
 export const terminalRouter = Router();
 
@@ -183,6 +184,9 @@ function executeCommand(session: TerminalSession, command: string) {
     return;
   }
 
+  const tracksPackageChanges = /\b(npm|pnpm|yarn)\b/i.test(command);
+  const beforeDeps = tracksPackageChanges ? readRootDependencies() : null;
+
   const child = spawn(command, {
     shell: true,
     cwd: session.cwd,
@@ -229,6 +233,9 @@ function executeCommand(session: TerminalSession, command: string) {
   child.on("close", (code, signal) => {
     if (session.activeChild === child) {
       session.activeChild = null;
+    }
+    if (beforeDeps && code === 0) {
+      syncCustomPackagesDiff(beforeDeps);
     }
     sendJson(session.ws, {
       type: "done",
