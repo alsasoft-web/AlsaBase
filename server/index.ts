@@ -20,6 +20,7 @@ import { rateLimitMiddleware } from "./settings";
 import { setupAutoBackupScheduler } from "./backups";
 import { filesRouter } from "./files";
 import { appsRouter } from "./appsRouter";
+import { terminalRouter, initTerminalServer } from "./terminal";
 import { getAllSettings, onSettingsChange } from "./settings";
 
 const app = express();
@@ -67,9 +68,10 @@ onSettingsChange((settings) => {
   }
 });
 
-// Initialize Socket.IO and WebSocket Realtime Servers
+// Initialize Socket.IO, WebSocket Realtime, and Terminal Servers
 initSocketIOServer(server);
 initWebSocketServer(server);
+initTerminalServer(server);
 
 // Initialize default collections, initial superuser check, hooks engine, public directory & auto backup scheduler
 initDefaultCollections();
@@ -108,6 +110,7 @@ app.use("/api/logs", logsRouter);
 app.use("/api/static-files", staticRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/backups", backupsRouter);
+app.use("/api/terminal", terminalRouter);
 app.use("/api", realtimeRouter);
 
 // Favicon handler

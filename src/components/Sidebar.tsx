@@ -11,6 +11,7 @@ import {
 import {
   IconDatabase,
   IconCode,
+  IconTerminal,
   IconTerminal2,
   IconWorld,
   IconSettings,
@@ -48,6 +49,11 @@ export const navItems: NavItem[] = [
     id: "logs",
     label: "Logs & Traces",
     icon: <IconTerminal2 size={19} />,
+  },
+  {
+    id: "terminal",
+    label: "Terminal",
+    icon: <IconTerminal size={19} />,
   },
   {
     id: "public",

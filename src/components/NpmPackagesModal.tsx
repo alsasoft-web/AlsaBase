@@ -20,7 +20,8 @@ import {
   IconTrash,
   IconRefresh,
   IconCode,
-  IconDownload
+  IconDownload,
+  IconTerminal
 } from '@tabler/icons-react';
 import { api } from '../api/client';
 
@@ -132,9 +133,25 @@ export const NpmPackagesModal: React.FC<NpmPackagesModalProps> = ({
       onClose={onClose}
       size="lg"
       title={
-        <Group gap="xs">
-          <IconPackage size={20} color="#10e57a" />
-          <Text fw={700} size="md">NPM Packages & Custom Modules</Text>
+        <Group gap="xs" justify="space-between" style={{ width: '100%' }}>
+          <Group gap="xs">
+            <IconPackage size={20} color="#10e57a" />
+            <Text fw={700} size="md">NPM Packages & Custom Modules</Text>
+          </Group>
+          <Button
+            size="xs"
+            variant="light"
+            color="teal"
+            leftSection={<IconTerminal size={14} />}
+            onClick={() => {
+              onClose();
+              window.dispatchEvent(
+                new CustomEvent('alsabase_navigate_tab', { detail: { tab: 'terminal' } })
+              );
+            }}
+          >
+            Open Terminal
+          </Button>
         </Group>
       }
       styles={{

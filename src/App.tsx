@@ -15,6 +15,7 @@ import { LogsView } from "./components/views/LogsView";
 import { StaticHostingView } from "./components/views/StaticHostingView";
 import { SettingsView } from "./components/views/SettingsView";
 import { AppsView } from "./components/views/AppsView";
+import { TerminalView } from "./components/views/TerminalView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Logo } from "./components/Logo";
 
@@ -22,6 +23,7 @@ const VALID_TABS = [
   "collections",
   "hooks",
   "logs",
+  "terminal",
   "public",
   "apps",
   "settings",
@@ -32,6 +34,7 @@ const TAB_TITLES: Record<TabType, string> = {
   collections: "Collections",
   hooks: "Hooks",
   logs: "Logs & Traces",
+  terminal: "Terminal",
   public: "Static Hosting",
   apps: "App Releases",
   settings: "Settings & Backups",
@@ -228,6 +231,22 @@ export default function App() {
       window.removeEventListener("alsabase_nav_change", handleNavChange);
   }, []);
 
+  // Listen for programmatic tab navigation requests (e.g. "Open Terminal" from NpmPackagesModal)
+  useEffect(() => {
+    const handleNavigateTab = (e: any) => {
+      const targetTab = e.detail?.tab;
+      if (targetTab && VALID_TABS.includes(targetTab)) {
+        setActiveTab(targetTab);
+        localStorage.setItem("alsabase_active_tab", targetTab);
+        updateUrlAndTitle(targetTab, false);
+      }
+    };
+
+    window.addEventListener("alsabase_navigate_tab", handleNavigateTab);
+    return () =>
+      window.removeEventListener("alsabase_navigate_tab", handleNavigateTab);
+  }, []);
+
   if (isVerifyingAuth) {
     return (
       <MantineProvider theme={theme} defaultColorScheme="dark">
@@ -330,6 +349,7 @@ export default function App() {
               {activeTab === "collections" && <CollectionsView />}
               {activeTab === "hooks" && <HooksView />}
               {activeTab === "logs" && <LogsView />}
+              {activeTab === "terminal" && <TerminalView />}
               {activeTab === "public" && <StaticHostingView />}
               {activeTab === "apps" && <AppsView />}
               {activeTab === "settings" && <SettingsView />}

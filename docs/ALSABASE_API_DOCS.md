@@ -1485,7 +1485,41 @@ Clears all logs for an application via `?appId=...` or `?appSlug=...` (Requires 
 
 ---
 
-## 12. Client SDK Quickstart
+## 12. Server Terminal (Superuser Only)
+
+Provides an interactive shell session over WebSocket for running package post-install commands (e.g. `npx playwright install`), npm scripts, and server diagnostics.
+
+#### `GET /api/terminal/info`
+Returns basic server environment metadata for the terminal (Requires Superuser).
+- **Response**:
+  ```json
+  {
+    "cwd": "/app",
+    "platform": "linux",
+    "arch": "x64",
+    "nodeVersion": "v20.11.0",
+    "shell": "/bin/sh"
+  }
+  ```
+
+#### `WS /api/terminal/ws?token=<superuser_jwt>`
+Opens an interactive WebSocket terminal session (Requires Superuser JWT via `?token=` query parameter or `Authorization: Bearer <token>` header).
+- **Client → Server messages (JSON)**:
+  - `{ "type": "exec", "command": "npx playwright install" }` — Execute a shell command (supports persistent `cd`, `clear`/`cls`, and `export`/`set` within the session).
+  - `{ "type": "stdin", "data": "y\n" }` — Send input to the currently running child process's `stdin`.
+  - `{ "type": "signal", "signal": "SIGINT" | "SIGKILL" }` — Terminate the currently running child process tree.
+- **Server → Client messages (JSON)**:
+  - `{ "type": "ready", "sessionId": "...", "cwd": "...", "platform": "...", "arch": "...", "nodeVersion": "...", "shell": "..." }`
+  - `{ "type": "started", "command": "...", "pid": 1234 }`
+  - `{ "type": "stdout", "data": "..." }`
+  - `{ "type": "stderr", "data": "..." }`
+  - `{ "type": "clear" }`
+  - `{ "type": "done", "code": 0, "cwd": "..." }`
+  - `{ "type": "error", "message": "..." }`
+
+---
+
+## 13. Client SDK Quickstart
 
 Connect directly via the official `alsabase` package:
 
