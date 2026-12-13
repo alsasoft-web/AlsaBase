@@ -108,36 +108,48 @@ export const LogsView: React.FC = () => {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportingAll, setExportingAll] = useState(false);
 
+  const isHookOrCronLog = (entry: LogEntry): boolean => {
+    const m = (entry.method || "").toUpperCase();
+    if (
+      m === "HOOK_LOG" ||
+      m === "CRON_LOG" ||
+      m === "CRON" ||
+      m === "ROUTE_LOG" ||
+      m === "CLI_COMMAND"
+    ) {
+      return true;
+    }
+    const p = entry.path || "";
+    if (
+      p.startsWith("/_hooks/") ||
+      p.startsWith("/api/hooks") ||
+      p.startsWith("/api/custom/") ||
+      p.startsWith("/cron/") ||
+      p.startsWith("/command/")
+    ) {
+      return true;
+    }
+    const meta = entry.metadata_json || "";
+    return (
+      meta.includes('"hookPath":') ||
+      meta.includes('"cronName":') ||
+      meta.includes('"sourceFile":')
+    );
+  };
+
   const loadLogs = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      let levelParam = activeLevelTab === "ALL" ? "" : activeLevelTab;
-      if (activeLevelTab === "HOOKS") {
-        levelParam = "";
-      }
-
       const res = await api.listLogs({
         page: logPage,
         limit: parseInt(pageSize, 10) || 50,
-        level: levelParam,
-        search:
-          activeLevelTab === "HOOKS"
-            ? logSearch
-              ? `${logSearch} HOOK`
-              : "HOOK"
-            : logSearch,
+        level: activeLevelTab === "ALL" ? "" : activeLevelTab,
+        method: selectedMethod !== "ALL" ? selectedMethod : undefined,
+        search: logSearch.trim() || undefined,
         includeSuperusers,
       });
 
-      let items = res.items || [];
-      if (selectedMethod !== "ALL") {
-        items = items.filter(
-          (lg) =>
-            (lg.method || "").toUpperCase() === selectedMethod.toUpperCase(),
-        );
-      }
-
-      setLogs(items);
+      setLogs(res.items || []);
       setLogTotal(res.total);
       setTotalPages(res.totalPages || 1);
     } catch (err: any) {
@@ -206,11 +218,7 @@ export const LogsView: React.FC = () => {
       // Check level filter
       if (activeLevelTab !== "ALL") {
         if (activeLevelTab === "HOOKS") {
-          if (
-            !newLog.path?.includes("hook") &&
-            !newLog.method?.includes("HOOK")
-          )
-            return;
+          if (!isHookOrCronLog(newLog)) return;
         } else if (newLog.level !== activeLevelTab) {
           return;
         }
@@ -226,14 +234,19 @@ export const LogsView: React.FC = () => {
 
       // Check search query
       if (logSearch && logSearch.trim()) {
-        const term = logSearch.toLowerCase().trim();
-        const matches =
-          (newLog.path && newLog.path.toLowerCase().includes(term)) ||
-          (newLog.error_message &&
-            newLog.error_message.toLowerCase().includes(term)) ||
-          (newLog.metadata_json &&
-            newLog.metadata_json.toLowerCase().includes(term));
-        if (!matches) return;
+        const tokens = logSearch.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        const matchesAll = tokens.every(
+          (term) =>
+            (newLog.path && newLog.path.toLowerCase().includes(term)) ||
+            (newLog.method && newLog.method.toLowerCase().includes(term)) ||
+            (newLog.error_message &&
+              newLog.error_message.toLowerCase().includes(term)) ||
+            (newLog.stack_trace &&
+              newLog.stack_trace.toLowerCase().includes(term)) ||
+            (newLog.metadata_json &&
+              newLog.metadata_json.toLowerCase().includes(term)),
+        );
+        if (!matchesAll) return;
       }
 
       // Check superuser filter
@@ -353,7 +366,8 @@ export const LogsView: React.FC = () => {
             await api.deleteLogsBatch({
               all: true,
               level: activeLevelTab === "ALL" ? "" : activeLevelTab,
-              search: logSearch,
+              method: selectedMethod !== "ALL" ? selectedMethod : undefined,
+              search: logSearch.trim() || undefined,
               includeSuperusers,
             });
           } else {
@@ -417,15 +431,12 @@ export const LogsView: React.FC = () => {
   const handleExportAll = async () => {
     setExportingAll(true);
     try {
-      let levelParam = activeLevelTab === "ALL" ? "" : activeLevelTab;
-      if (activeLevelTab === "HOOKS") {
-        levelParam = "";
-      }
       const res = await api.listLogs({
         page: 1,
         limit: 50000,
         all: true,
-        level: levelParam || undefined,
+        level: activeLevelTab === "ALL" ? undefined : activeLevelTab,
+        method: selectedMethod !== "ALL" ? selectedMethod : undefined,
         search: logSearch.trim() || undefined,
         includeSuperusers,
       });
@@ -901,10 +912,21 @@ export const LogsView: React.FC = () => {
       return parsedMeta.response;
     }
     if (selectedLog?.error_message) {
-      return {
-        status: selectedLog.status || 500,
-        error: selectedLog.error_message,
-      };
+      const isFailure =
+        selectedLog.level === "ERROR" ||
+        selectedLog.level === "WARN" ||
+        (selectedLog.status !== undefined &&
+          selectedLog.status !== null &&
+          selectedLog.status >= 400);
+      return isFailure
+        ? {
+            status: selectedLog.status || 500,
+            error: selectedLog.error_message,
+          }
+        : {
+            status: selectedLog.status || 200,
+            message: selectedLog.error_message,
+          };
     }
     if (selectedLog?.status) {
       return {
@@ -2181,25 +2203,47 @@ export const LogsView: React.FC = () => {
               </Button>
             </Paper>
 
-            {/* Error Message if present */}
-            {selectedLog.error_message && (
-              <Alert
-                icon={<IconAlertTriangle size={16} />}
-                color="red"
-                title="Error / Message"
-                radius="md"
-              >
-                <Text
-                  size="xs"
-                  style={{
-                    fontFamily: "var(--font-mono)",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  {selectedLog.error_message}
-                </Text>
-              </Alert>
-            )}
+            {/* Log / Error Message if present */}
+            {selectedLog.error_message &&
+              (() => {
+                const isError =
+                  selectedLog.level === "ERROR" ||
+                  (selectedLog.status || 200) >= 500;
+                const isWarn =
+                  !isError &&
+                  (selectedLog.level === "WARN" ||
+                    (selectedLog.status || 200) >= 400);
+                return (
+                  <Alert
+                    icon={
+                      isError || isWarn ? (
+                        <IconAlertTriangle size={16} />
+                      ) : (
+                        <IconInfoCircle size={16} />
+                      )
+                    }
+                    color={isError ? "red" : isWarn ? "yellow" : "teal"}
+                    title={
+                      isError
+                        ? "Error Message"
+                        : isWarn
+                          ? "Warning Message"
+                          : "Log Message"
+                    }
+                    radius="md"
+                  >
+                    <Text
+                      size="xs"
+                      style={{
+                        fontFamily: "var(--font-mono)",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {selectedLog.error_message}
+                    </Text>
+                  </Alert>
+                );
+              })()}
 
             {/* Inspector Navigation Tabs */}
             <Tabs value={activeDrawerTab} onChange={setActiveDrawerTab}>

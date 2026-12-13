@@ -973,6 +973,7 @@ export const api = {
       page?: number;
       limit?: number;
       level?: string;
+      method?: string;
       search?: string;
       includeSuperusers?: boolean;
       all?: boolean;
@@ -983,6 +984,7 @@ export const api = {
     if (query.limit) params.set("limit", String(query.limit));
     if (query.all) params.set("all", "true");
     if (query.level) params.set("level", query.level);
+    if (query.method) params.set("method", query.method);
     if (query.search) params.set("search", query.search);
     if (query.includeSuperusers !== undefined) {
       params.set("includeSuperusers", String(query.includeSuperusers));
@@ -1017,6 +1019,7 @@ export const api = {
     ids?: string[];
     all?: boolean;
     level?: string;
+    method?: string;
     search?: string;
     includeSuperusers?: boolean;
   }) {

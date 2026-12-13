@@ -5,6 +5,68 @@ import { requireSuperuser } from "./auth";
 
 export const logsRouter = Router();
 
+function buildLogsWhereClause(filters: {
+  level?: string;
+  method?: string;
+  search?: string;
+  includeSuperusers?: boolean | string;
+}): { whereSql: string; params: any[] } {
+  const whereClauses: string[] = [];
+  const params: any[] = [];
+
+  const level = (filters.level || "").trim().toUpperCase();
+  if (level === "HOOKS") {
+    whereClauses.push(
+      `(UPPER(COALESCE(method, '')) IN ('HOOK_LOG', 'CRON_LOG', 'CRON', 'ROUTE_LOG', 'CLI_COMMAND')
+        OR path LIKE '/_hooks/%'
+        OR path LIKE '/api/hooks%'
+        OR path LIKE '/api/custom/%'
+        OR path LIKE '/cron/%'
+        OR path LIKE '/command/%'
+        OR metadata_json LIKE '%"hookPath":%'
+        OR metadata_json LIKE '%"cronName":%'
+        OR metadata_json LIKE '%"sourceFile":%')`,
+    );
+  } else if (level && level !== "ALL") {
+    whereClauses.push("level = ?");
+    params.push(level);
+  }
+
+  const method = (filters.method || "").trim().toUpperCase();
+  if (method && method !== "ALL") {
+    whereClauses.push("UPPER(COALESCE(method, '')) = ?");
+    params.push(method);
+  }
+
+  const search = (filters.search || "").trim();
+  if (search) {
+    const tokens = search.split(/\s+/).filter(Boolean);
+    for (const token of tokens) {
+      whereClauses.push(
+        "(path LIKE ? OR method LIKE ? OR error_message LIKE ? OR stack_trace LIKE ? OR metadata_json LIKE ?)",
+      );
+      const term = `%${token}%`;
+      params.push(term, term, term, term, term);
+    }
+  }
+
+  const excludeSuperusers =
+    filters.includeSuperusers === "false" || filters.includeSuperusers === false;
+  if (excludeSuperusers) {
+    whereClauses.push(
+      `((metadata_json IS NULL OR (metadata_json NOT LIKE '%"isSuperuser":true%' AND metadata_json NOT LIKE '%"role":"admin"%'))
+        AND path NOT LIKE '/api/hooks%'
+        AND path NOT LIKE '/api/settings%'
+        AND path NOT LIKE '/api/backups%'
+        AND path NOT LIKE '/api/auth/superusers%')`,
+    );
+  }
+
+  const whereSql =
+    whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+  return { whereSql, params };
+}
+
 // Query system logs with stack traces
 logsRouter.get("/", requireSuperuser, (req: Request, res: Response) => {
   try {
@@ -29,37 +91,12 @@ logsRouter.get("/", requireSuperuser, (req: Request, res: Response) => {
       offset = (page - 1) * limit;
     }
 
-    const whereClauses: string[] = [];
-    const params: any[] = [];
-
-    const level = req.query.level as string;
-    if (level && level !== "ALL") {
-      whereClauses.push("level = ?");
-      params.push(level.toUpperCase());
-    }
-
-    const search = req.query.search as string;
-    if (search && search.trim()) {
-      whereClauses.push(
-        "(path LIKE ? OR error_message LIKE ? OR stack_trace LIKE ? OR metadata_json LIKE ?)",
-      );
-      const term = `%${search.trim()}%`;
-      params.push(term, term, term, term);
-    }
-
-    const excludeSuperusers = req.query.includeSuperusers === "false";
-    if (excludeSuperusers) {
-      whereClauses.push(
-        `((metadata_json IS NULL OR (metadata_json NOT LIKE '%"isSuperuser":true%' AND metadata_json NOT LIKE '%"role":"admin"%'))
-          AND path NOT LIKE '/api/hooks%'
-          AND path NOT LIKE '/api/settings%'
-          AND path NOT LIKE '/api/backups%'
-          AND path NOT LIKE '/api/auth/superusers%')`,
-      );
-    }
-
-    const whereSql =
-      whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+    const { whereSql, params } = buildLogsWhereClause({
+      level: req.query.level as string,
+      method: req.query.method as string,
+      search: req.query.search as string,
+      includeSuperusers: req.query.includeSuperusers as string,
+    });
 
     const countRow = db
       .prepare(`SELECT COUNT(*) as total FROM _logs ${whereSql}`)
@@ -175,32 +212,14 @@ logsRouter.post(
   "/delete-batch",
   requireSuperuser,
   (req: Request, res: Response) => {
-    const { ids, all, level, search, includeSuperusers } = req.body;
+    const { ids, all, level, method, search, includeSuperusers } = req.body;
     if (all) {
-      const whereClauses: string[] = [];
-      const params: any[] = [];
-      if (level && level !== "ALL") {
-        whereClauses.push("level = ?");
-        params.push(level.toUpperCase());
-      }
-      if (search && search.trim()) {
-        whereClauses.push(
-          "(path LIKE ? OR error_message LIKE ? OR stack_trace LIKE ? OR metadata_json LIKE ?)",
-        );
-        const term = `%${search.trim()}%`;
-        params.push(term, term, term, term);
-      }
-      if (includeSuperusers === false) {
-        whereClauses.push(
-          `((metadata_json IS NULL OR (metadata_json NOT LIKE '%"isSuperuser":true%' AND metadata_json NOT LIKE '%"role":"admin"%'))
-            AND path NOT LIKE '/api/hooks%'
-            AND path NOT LIKE '/api/settings%'
-            AND path NOT LIKE '/api/backups%'
-            AND path NOT LIKE '/api/auth/superusers%')`,
-        );
-      }
-      const whereSql =
-        whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+      const { whereSql, params } = buildLogsWhereClause({
+        level,
+        method,
+        search,
+        includeSuperusers,
+      });
       db.prepare(`DELETE FROM _logs ${whereSql}`).run(...params);
       return res.json({ success: true, message: "Matching logs deleted" });
     }

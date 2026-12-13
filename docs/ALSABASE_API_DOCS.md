@@ -610,7 +610,7 @@ Cancels a running CLI script or hook command process.
 
 ## 9. Server Logs & Telemetry (Superuser Only)
 
-- `GET /api/logs`: Paginated request and error logs (`?level=ERROR`, `?search=...`).
+- `GET /api/logs`: Paginated request and error logs (`?level=ERROR|WARN|INFO|HOOKS`, `?method=GET|POST|...`, `?search=...`, `?includeSuperusers=true|false`).
 - `GET /api/logs/stats`: Total counts, error rates, average latency.
 - `GET /api/logs/timeline`: Hourly traffic volume for the past 7 days.
 - `DELETE /api/logs`: Clears all stored server telemetry logs.
