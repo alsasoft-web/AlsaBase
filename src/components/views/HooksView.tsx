@@ -71,6 +71,38 @@ interface QueryParamRow {
   value: string;
 }
 
+const ROUTE_TEST_PRESETS_KEY = "alsabase_route_test_presets";
+
+interface SavedRouteTestPreset {
+  queryParams?: QueryParamRow[];
+  requestBody?: string;
+  bodyMode?: "fields" | "json";
+}
+
+function loadRouteTestPresets(): Record<string, SavedRouteTestPreset> {
+  try {
+    const raw = localStorage.getItem(ROUTE_TEST_PRESETS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRouteTestPreset(
+  route: HookRouteDef,
+  preset: SavedRouteTestPreset,
+): void {
+  try {
+    const all = loadRouteTestPresets();
+    all[`${route.method}:${route.path}`] = preset;
+    localStorage.setItem(ROUTE_TEST_PRESETS_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function buildTestRequestUrl(
   basePath: string,
   params: QueryParamRow[],
@@ -881,18 +913,48 @@ export const HooksView: React.FC = () => {
     }
   }, [testLogs]);
 
+  useEffect(() => {
+    if (!testRouteModalOpen || !testingRoute) return;
+    const bodyToSave =
+      testBodyMode === "fields" ? fieldsToJson(testBodyFields) : testRequestBody;
+    saveRouteTestPreset(testingRoute, {
+      queryParams: testQueryParams,
+      requestBody: bodyToSave,
+      bodyMode: testBodyMode,
+    });
+  }, [
+    testRouteModalOpen,
+    testingRoute,
+    testQueryParams,
+    testRequestBody,
+    testBodyFields,
+    testBodyMode,
+  ]);
+
   const handleOpenTestRoute = (route: HookRouteDef) => {
     setTestingRoute(route);
     setTestMethod(route.method === "ALL" ? "GET" : route.method);
     setTestPath(route.path);
-    setTestQueryParams([{ id: String(Date.now()), key: "", value: "" }]);
+    const saved = loadRouteTestPresets()[`${route.method}:${route.path}`];
+    const savedParams =
+      Array.isArray(saved?.queryParams) && saved.queryParams.length > 0
+        ? saved.queryParams.map((p, idx) => ({
+            id: p.id || String(Date.now() + idx),
+            key: String(p.key ?? ""),
+            value: String(p.value ?? ""),
+          }))
+        : [{ id: String(Date.now()), key: "", value: "" }];
+    setTestQueryParams(savedParams);
     setTestResult(null);
     setTestLogs([]);
     setTestLogListening(false);
-    const initialJson = '{\n  "test": "test"\n}';
+    const initialJson =
+      typeof saved?.requestBody === "string"
+        ? saved.requestBody
+        : '{\n  "test": "test"\n}';
     setTestRequestBody(initialJson);
     setTestBodyFields(parseJsonToFields(initialJson));
-    setTestBodyMode("fields");
+    setTestBodyMode(saved?.bodyMode === "json" ? "json" : "fields");
     setTestRouteModalOpen(true);
   };
 
